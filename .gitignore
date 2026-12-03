@@ -1,0 +1,15 @@
+﻿# Environnement virtuel Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Bases de données locales volumineuses & journaux
+*.duckdb
+*.duckdb.wal
+*.log
+
+# Fichiers système / IDE
+.DS_Store
+.vscode/
+.env
