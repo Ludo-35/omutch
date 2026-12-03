@@ -1,6 +1,12 @@
 ﻿import json
 import duckdb
-import ollama
+
+try:
+    import ollama
+    OLLAMA_DISPONIBLE = True
+except ImportError:
+    ollama = None
+    OLLAMA_DISPONIBLE = False
 
 DB_PATH = "vehicules.duckdb"
 MODELE_OLLAMA = "qwen2.5-coder:7b"
@@ -55,16 +61,9 @@ def rechercher_dans_duckdb(criteres: dict) -> dict:
     prix_max = criteres.get("prix_max")
     kilometrage_cible = criteres.get("kilometrage_cible")
 
-    if marque.lower() in ("null", "none"):
-        marque = ""
-    if modele.lower() in ("null", "none"):
-        modele = ""
-    if energie.lower() in ("null", "none"):
-        energie = ""
-    if boite.lower() in ("null", "none"):
-        boite = ""
-    if departement.lower() in ("null", "none"):
-        departement = ""
+    for val_name in ("marque", "modele", "energie", "boite", "departement"):
+        if locals()[val_name].lower() in ("null", "none"):
+            locals()[val_name] = ""
     if zone not in ZONES_DEPT:
         zone = ""
 
@@ -100,17 +99,17 @@ def rechercher_dans_duckdb(criteres: dict) -> dict:
     """
     params = []
 
-    if marque:
+    if marque and marque.lower() not in ("null", "none"):
         query += " AND UPPER(v.marque) LIKE UPPER(?)"
         params.append(f"%{marque}%")
-    if modele:
+    if modele and modele.lower() not in ("null", "none"):
         query += " AND UPPER(v.modele) LIKE UPPER(?)"
         params.append(f"%{modele}%")
-    if energie:
+    if energie and energie.lower() not in ("null", "none"):
         en_norm = energie.lower().replace("é", "e").replace("è", "e")
         query += " AND REPLACE(REPLACE(LOWER(v.energie), 'é', 'e'), 'è', 'e') LIKE ?"
         params.append(f"%{en_norm}%")
-    if boite:
+    if boite and boite.lower() not in ("null", "none"):
         query += " AND LOWER(v.boite_vitesse) LIKE LOWER(?)"
         params.append(f"%{boite}%")
     if annee_min is not None:
@@ -122,7 +121,7 @@ def rechercher_dans_duckdb(criteres: dict) -> dict:
     if prix_max is not None:
         query += " AND sp.prix <= ?"
         params.append(float(prix_max))
-    if departement:
+    if departement and departement.lower() not in ("null", "none"):
         query += " AND v.code_postal LIKE ?"
         params.append(f"{departement}%")
 
@@ -140,7 +139,7 @@ def rechercher_dans_duckdb(criteres: dict) -> dict:
         }
 
     modeles_trouves = []
-    if not modele:
+    if not modele or modele.lower() in ("null", "none"):
         g_mod = (
             df.groupby(["marque", "modele"], as_index=False)
             .agg(
@@ -207,10 +206,6 @@ def rechercher_dans_duckdb(criteres: dict) -> dict:
 
 
 def _construire_synthese_factuelle_python(res: dict, criteres: dict) -> str:
-    """
-    Génère en Python pur les chiffres exacts et les liens cliquables pour éviter toute
-    erreur de calcul ou contradiction logique du modèle local 7B.
-    """
     if res.get("nb_annonces_analysees", 0) == 0:
         return "Résultat de la base Omutch : **0 annonce active** trouvée pour ces critères."
 
@@ -244,6 +239,8 @@ def _construire_synthese_factuelle_python(res: dict, criteres: dict) -> str:
 
 
 def _extraire_criteres_utilisateur(historique_messages: list[dict], modele_llm: str) -> dict:
+    if not OLLAMA_DISPONIBLE:
+        return {}
     prompt_extraction = (
         "Extrais les critères de recherche automobile de la conversation en respectant strictement le schéma JSON. "
         "Mets null pour tout critère non mentionné explicitement par l'utilisateur."
@@ -263,11 +260,19 @@ def _extraire_criteres_utilisateur(historique_messages: list[dict], modele_llm: 
 
 
 def poser_question_agent(historique_messages: list[dict], modele_llm: str = MODELE_OLLAMA) -> tuple[str, list[dict]]:
+    if not OLLAMA_DISPONIBLE:
+        return (
+            "ℹ️ **Mode Cloud détecté :** Le moteur IA local **Ollama** tourne uniquement sur ton poste Windows "
+            "(il n'est pas hébergé sur Streamlit Cloud). Utilise les onglets **Simulateur de prix** et "
+            "**Analyse du marché** ci-dessus pour explorer les données en ligne, ou lance `streamlit run app.py` "
+            "en local pour discuter avec l'assistant Ollama.",
+            [],
+        )
+
     criteres = _extraire_criteres_utilisateur(historique_messages, modele_llm)
     criteres_actifs = {k: v for k, v in criteres.items() if v not in (None, "", 0, "null")}
 
     journal_outils = []
-    bloc_chiffres = ""
 
     if criteres_actifs:
         resultat_db = rechercher_dans_duckdb(criteres_actifs)
